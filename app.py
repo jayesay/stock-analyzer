@@ -103,6 +103,36 @@ def parse_symbols(raw: str) -> list[str]:
     return [s.strip() for s in raw.replace("，", ",").split(",") if s.strip()]
 
 
+def currency_label(currency: str) -> str:
+    if currency == "KRW":
+        return "원"
+    if currency == "USD":
+        return "USD ($)"
+    return currency or "가격"
+
+
+def format_money(value, currency: str, signed: bool = False) -> str:
+    """통화 단위가 포함된 금액 문자열."""
+    if not isinstance(value, (int, float)):
+        return str(value)
+    sign = "+" if signed and value > 0 else ""
+    if currency == "KRW":
+        return f"{sign}{value:,.0f}원"
+    if currency == "USD":
+        return f"{sign}${value:,.2f}"
+    code = f" {currency}" if currency else ""
+    return f"{sign}{value:,.2f}{code}"
+
+
+def money_hover(currency: str, label: str = "가격") -> str:
+    if currency == "KRW":
+        return f"{label}: %{{y:,.0f}}원"
+    if currency == "USD":
+        return f"{label}: $%{{y:,.2f}}"
+    suffix = f" {currency}" if currency else ""
+    return f"{label}: %{{y:,.2f}}{suffix}"
+
+
 def _has_hangul(text: str) -> bool:
     return any("가" <= ch <= "힣" for ch in text)
 
@@ -333,6 +363,7 @@ with st.sidebar:
         data = st.session_state["stock_data"]
         hist_full = data["hist_full"]
         company_name = data["company_name"]
+        currency = data.get("currency", "")
         current_price = data.get("current_price")
         # 세션에 현재가가 없으면 최근 종가 사용
         if not isinstance(current_price, (int, float)) and not hist_full.empty:
@@ -351,12 +382,16 @@ with st.sidebar:
             min_value=min_date,
             max_value=max_date,
         )
+        amount_label = "매수 금액 (원)" if currency == "KRW" else (
+            "매수 금액 (USD)" if currency == "USD" else f"매수 금액 ({currency or '통화'})"
+        )
+        default_amount = 1_000_000.0 if currency == "KRW" else 1_000.0
         buy_amount = st.number_input(
-            "매수 금액",
+            amount_label,
             min_value=0.0,
-            value=1_000_000.0,
-            step=100_000.0,
-            format="%.0f",
+            value=default_amount,
+            step=100_000.0 if currency == "KRW" else 100.0,
+            format="%.0f" if currency == "KRW" else "%.2f",
         )
 
         if buy_amount > 0 and isinstance(current_price, (int, float)):
@@ -372,11 +407,11 @@ with st.sidebar:
                 return_pct = (current_value / buy_amount - 1) * 100
                 color = "blue" if profit >= 0 else "red"
 
-                st.markdown(f"매수가: **{buy_price:,.2f}**")
+                st.markdown(f"매수가: **{format_money(buy_price, currency)}**")
                 st.markdown(f"수량: **{shares:,.4f}주**")
                 st.markdown(
                     f'현재 가치: <span style="color:{color}; font-weight:bold;">'
-                    f"{current_value:,.0f}</span>",
+                    f"{format_money(current_value, currency)}</span>",
                     unsafe_allow_html=True,
                 )
                 st.markdown(
@@ -386,7 +421,7 @@ with st.sidebar:
                 )
                 st.markdown(
                     f'손익: <span style="color:{color}; font-weight:bold;">'
-                    f"{profit:+,.0f}</span>",
+                    f"{format_money(profit, currency, signed=True)}</span>",
                     unsafe_allow_html=True,
                 )
         elif buy_amount <= 0:
@@ -421,6 +456,7 @@ if st.button("데이터 조회"):
                         "company_name": stock["company_name"],
                         "normalized": normalized,
                         "hist": stock["hist"],
+                        "currency": stock.get("currency", ""),
                     }
                 )
 
@@ -451,12 +487,7 @@ else:
     st.write(f"**대표 종목(상세 차트):** {company_name}")
 
     if isinstance(current_price, (int, float)):
-        if currency == "KRW":
-            st.write(f"**현재가:** {current_price:,.0f}원")
-        elif currency == "USD":
-            st.write(f"**현재가:** ${current_price:,.2f}")
-        else:
-            st.write(f"**현재가:** {current_price:,.2f} {currency}".strip())
+        st.write(f"**현재가:** {format_money(current_price, currency)}")
     else:
         st.write(f"**현재가:** {current_price}")
 
@@ -464,6 +495,11 @@ else:
         st.write(f"**전일 대비 등락률:** {change_percent:+.2f}%")
     else:
         st.write(f"**전일 대비 등락률:** {change_percent}")
+
+    price_axis = currency_label(currency)
+    price_hover = money_hover(currency, "가격")
+    ma20_hover = money_hover(currency, "MA20")
+    ma60_hover = money_hover(currency, "MA60")
 
     col_ma20, col_ma60 = st.columns(2)
     with col_ma20:
@@ -486,7 +522,7 @@ else:
                 y=hist["Close"],
                 mode="lines",
                 name="종가",
-                hovertemplate="날짜: %{x|%Y-%m-%d}<br>가격: %{y:,.2f}<extra></extra>",
+                hovertemplate=f"날짜: %{{x|%Y-%m-%d}}<br>{price_hover}<extra></extra>",
             )
         )
         if show_ma20:
@@ -497,7 +533,7 @@ else:
                     mode="lines",
                     name="MA20",
                     line=dict(color="orange", width=1.5),
-                    hovertemplate="날짜: %{x|%Y-%m-%d}<br>MA20: %{y:,.2f}<extra></extra>",
+                    hovertemplate=f"날짜: %{{x|%Y-%m-%d}}<br>{ma20_hover}<extra></extra>",
                 )
             )
         if show_ma60:
@@ -508,13 +544,13 @@ else:
                     mode="lines",
                     name="MA60",
                     line=dict(color="green", width=1.5),
-                    hovertemplate="날짜: %{x|%Y-%m-%d}<br>MA60: %{y:,.2f}<extra></extra>",
+                    hovertemplate=f"날짜: %{{x|%Y-%m-%d}}<br>{ma60_hover}<extra></extra>",
                 )
             )
         fig_line.update_layout(
             title=f"{company_name} 주가 추이",
             xaxis_title="날짜",
-            yaxis_title="가격",
+            yaxis_title=price_axis,
             height=500,
             margin=dict(l=40, r=40, t=60, b=40),
         )
@@ -563,7 +599,7 @@ else:
                     mode="lines",
                     name="MA20",
                     line=dict(color="orange", width=1.5),
-                    hovertemplate="날짜: %{x|%Y-%m-%d}<br>MA20: %{y:,.2f}<extra></extra>",
+                    hovertemplate=f"날짜: %{{x|%Y-%m-%d}}<br>{ma20_hover}<extra></extra>",
                 ),
                 row=1,
                 col=1,
@@ -576,7 +612,7 @@ else:
                     mode="lines",
                     name="MA60",
                     line=dict(color="green", width=1.5),
-                    hovertemplate="날짜: %{x|%Y-%m-%d}<br>MA60: %{y:,.2f}<extra></extra>",
+                    hovertemplate=f"날짜: %{{x|%Y-%m-%d}}<br>{ma60_hover}<extra></extra>",
                 ),
                 row=1,
                 col=1,
@@ -598,7 +634,7 @@ else:
             xaxis_rangeslider_visible=False,
             showlegend=True,
         )
-        fig_candle.update_yaxes(title_text="가격", row=1, col=1)
+        fig_candle.update_yaxes(title_text=price_axis, row=1, col=1)
         fig_candle.update_yaxes(title_text="거래량", row=2, col=1)
         fig_candle.update_xaxes(title_text="날짜", row=2, col=1)
         st.plotly_chart(fig_candle, use_container_width=True)
@@ -648,6 +684,9 @@ else:
                 color = COMPARE_COLORS[i % len(COMPARE_COLORS)]
                 name = series["company_name"]
                 symbol = series["symbol"]
+                series_currency = series.get("currency", "")
+                series_axis = currency_label(series_currency)
+                series_hover = money_hover(series_currency, "가격")
                 volume_mean = stock_hist["Volume"].mean()
                 volume_colors = []
                 for j in range(len(stock_hist)):
@@ -675,7 +714,9 @@ else:
                         mode="lines",
                         name="종가",
                         line=dict(color=color, width=2),
-                        hovertemplate="날짜: %{x|%Y-%m-%d}<br>가격: %{y:,.2f}<extra></extra>",
+                        hovertemplate=(
+                            f"날짜: %{{x|%Y-%m-%d}}<br>{series_hover}<extra></extra>"
+                        ),
                     ),
                     row=1,
                     col=1,
@@ -696,7 +737,7 @@ else:
                     margin=dict(l=40, r=40, t=50, b=30),
                     showlegend=False,
                 )
-                fig_pv.update_yaxes(title_text="가격", row=1, col=1)
+                fig_pv.update_yaxes(title_text=series_axis, row=1, col=1)
                 fig_pv.update_yaxes(title_text="거래량", row=2, col=1)
                 fig_pv.update_xaxes(title_text="날짜", row=2, col=1)
                 st.plotly_chart(fig_pv, use_container_width=True)
