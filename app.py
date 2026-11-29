@@ -305,12 +305,21 @@ def fetch_single_stock(symbol: str, display_days: int) -> dict:
     if hist.empty:
         raise ValueError(f"{symbol}: 선택한 기간의 데이터가 없습니다.")
 
+    current_price = (
+        info.get("currentPrice")
+        or info.get("regularMarketPrice")
+        or info.get("previousClose")
+    )
+    # info에 현재가가 없을 때 최근 종가로 대체
+    if not isinstance(current_price, (int, float)) and not hist.empty:
+        current_price = float(hist["Close"].iloc[-1])
+
     return {
         "symbol": symbol,
         "hist": hist,
         "hist_full": hist_full,
         "company_name": info.get("longName") or info.get("shortName", symbol),
-        "current_price": info.get("currentPrice") or info.get("regularMarketPrice"),
+        "current_price": current_price,
         "change_percent": info.get("regularMarketChangePercent"),
         "currency": info.get("currency", ""),
     }
@@ -324,7 +333,10 @@ with st.sidebar:
         data = st.session_state["stock_data"]
         hist_full = data["hist_full"]
         company_name = data["company_name"]
-        current_price = data["current_price"]
+        current_price = data.get("current_price")
+        # 세션에 현재가가 없으면 최근 종가 사용
+        if not isinstance(current_price, (int, float)) and not hist_full.empty:
+            current_price = float(hist_full["Close"].iloc[-1])
 
         st.caption(f"대상 종목: {company_name}")
 
@@ -380,7 +392,7 @@ with st.sidebar:
         elif buy_amount <= 0:
             st.info("매수 금액을 입력해주세요.")
         else:
-            st.warning("현재가 정보가 없어 계산할 수 없습니다.")
+            st.warning("현재가 정보가 없어 계산할 수 없습니다. 다시 조회해 주세요.")
 
 if st.button("데이터 조회"):
     symbols = parse_symbols(ticker_symbol)
